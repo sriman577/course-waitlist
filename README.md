@@ -9,13 +9,20 @@ Storage is in memory. There is no database, no authentication and no frontend.
 
 ## Status
 
-The service is implemented end to end: domain rules, REST API and production configuration (tasks T0
-to T9 in [`docs/LLD.md`](docs/LLD.md)).
+The service is implemented end to end: domain rules, REST API and production configuration. In
+[`docs/LLD.md`](docs/LLD.md), application tasks T0 to T9 are complete, and T10 completed the
+documentation reconciliation.
 
-**Verified baseline:** 491 automated tests passed (0 failures, 0 errors, 0 skipped) at commit
-`556cd8f` (T9), on Amazon Corretto 21.0.13.1 with the Maven Wrapper (Apache Maven 3.10.2) and Spring
-Boot 3.5.16. That records one run. It is not a guarantee, so run the tests to confirm the state of
-your own checkout.
+**Verified test run.** On 2026-12-04, `.\mvnw.cmd clean test` ran **491 tests, 0 failures, 0 errors,
+0 skipped** (BUILD SUCCESS), on Amazon Corretto 21.0.13.1 with the Maven Wrapper (Apache Maven 3.10.2)
+and Spring Boot 3.5.16. It ran on former commit `c5d5373` (since squashed into the final commit when history was rewritten) plus documentation changes that were not yet
+committed. Later documentation wording edits were not part of that run. No Java source, test, build
+configuration or `application.properties` changed after it. This records one run and is not a
+guarantee, so run the tests to confirm the state of your own checkout.
+
+**Code versus documentation commits.** The last commit that changed Java source or `pom.xml` is
+`6f867b1` (T9). Every later commit changes only documentation (`git diff 6f867b1 HEAD -- src pom.xml`
+is empty), so the 491-test figure describes the same code throughout.
 
 ## Prerequisites
 
@@ -115,6 +122,13 @@ The values are read once at startup. The capacity is fixed for as long as the pr
 If the configuration is invalid, the application does not start. It prints a startup report and exits
 with code 1.
 
+The readable report below comes from a small custom Spring Boot `FailureAnalyzer`
+(`OfferingConfigurationFailureAnalyzer`, about 30 lines, registered in `META-INF/spring.factories`). It
+only changes how a rejected offering configuration is **presented** at startup. Without it the
+application would still refuse to start, but for most rejected values the operator would see a raw
+stack trace instead of this report. It is optional infrastructure and does not affect enrollment
+behaviour.
+
 A value the offering rejects (for example `--course.offering.capacity=0`) gives:
 
 ```
@@ -169,7 +183,8 @@ All endpoints are under `/api/v1` and use JSON. A learner id is 1 to 64 characte
 | `GET` | `/enrollments/{learnerId}` | The learner's status and waitlist position | 200 |
 | `DELETE` | `/enrollments/{learnerId}` | Drop an enrollment or a waitlist entry | 200 |
 
-Errors always have the shape `{"code": ..., "message": ..., "timestamp": ...}`, where the timestamp is
+**Application errors** are the ones the service raises and `GlobalExceptionHandler` translates. They
+always have the shape `{"code": ..., "message": ..., "timestamp": ...}`, where the timestamp is
 ISO-8601 text:
 
 | Situation | HTTP | `code` |
@@ -181,8 +196,22 @@ ISO-8601 text:
 | Unexpected failure | 500 | `INTERNAL_ERROR` |
 
 Error messages never repeat the request body. The `500` message is fixed text, and the details are
-written to the server log only. An unsupported method or media type gets Spring's own 405 or 415
-response.
+written to the server log only.
+
+**Framework errors** are not produced by `GlobalExceptionHandler`, so the shape above is **not
+guaranteed** for them. They are answered by Spring with its own status and its default response:
+
+- An unsupported HTTP method (for example `PATCH`) gets Spring's `405`, and a `POST` with an
+  unsupported `Content-Type` (for example `text/plain`) gets Spring's `415`. An automated test checks
+  each status code. No test checks their bodies.
+- A path that does not exist gets Spring's `404`. In a manual check against the application, an
+  unknown path and a trailing-slash path (`/api/v1/offering/`) returned `404` with an **empty
+  body**, and a `POST` with no `Content-Type` at all returned `415` with an **empty body**. These
+  manual checks were not repeated for other framework responses, so do not rely on a body for any
+  of them.
+
+Note that the application's own `404 NOT_REGISTERED` (a learner with no registration) does have the
+application error shape. Only a route that does not exist at all gets the empty Spring `404`.
 
 ### Call order: record the prerequisite first
 
@@ -338,6 +367,10 @@ Promotion reached D first, removed them as ineligible (`removedIneligible`), and
   reaches them. At that point they are removed, reported in `removedIneligible`, and the walk moves on
   to the next learner. If everyone left in the queue is ineligible, the queue is emptied and the seat
   stays free.
+- **Removed as ineligible means removed.** Once promotion has removed a waitlisted learner as
+  ineligible, completing the prerequisite later does not restore their former position. They must
+  submit a new enrollment request, and they join at the end of the queue (or are enrolled at once if a
+  seat is free).
 - **Order.** FIFO means the order in which requests reach the service. The service serializes every
   operation with one lock, so concurrent requests are applied one at a time.
 
@@ -348,6 +381,15 @@ Promotion reached D first, removed them as ineligible (`removedIneligible`), and
 - There is **no authentication**: anyone who can reach the API can drop any learner or record any
   prerequisite.
 - Prerequisite completion is a **simulation input** (`PUT .../prerequisite`), not real learner data.
+- **A waitlisted learner removed for ineligibility loses their original FIFO position.** Eligibility
+  is checked when a learner asks to enroll. It is checked again only when a promotion walk reaches a
+  waitlisted learner. If that learner's prerequisite was revoked in the meantime, the walk removes
+  them from the queue and reports them in `removedIneligible`. Completing the prerequisite afterwards
+  does **not** restore their place. They must submit a new enrollment request, and they join at the
+  **tail** of the queue (or are enrolled at once if a seat is free). Only the `PUT .../prerequisite`
+  simulation endpoint can revoke eligibility, so this applies only to that flow.
+- Ineligible entries are removed lazily, so a revoked learner who has not yet been reached still
+  counts toward the queue positions shown to those behind them.
 
 ## How it was verified
 
@@ -364,6 +406,10 @@ Promotion reached D first, removed them as ineligible (`removedIneligible`), and
   concurrency and trade-offs.
 - [`docs/LLD.md`](docs/LLD.md): classes, synchronization boundaries, configuration, test inventory and
   the task breakdown with its status.
+- [`docs/AI_USAGE_LOG.md`](docs/AI_USAGE_LOG.md): how AI assistance was used, what evidence exists for
+  it, and which suggestions were accepted, edited or rejected.
+- [`docs/ai-log/`](docs/ai-log/README.md): the detailed record behind that log, one file per task with
+  quoted prompts and responses, plus a file of every decision with its evidence.
 
 ## Package layout
 

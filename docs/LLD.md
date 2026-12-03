@@ -1,9 +1,9 @@
 # Low-Level Design and Implementation Plan
 
-Status: **Implemented (tasks T0 to T9) and reconciled with the code in T10.** This document began as the approved plan (Revisions 1 to 3). Where the implementation differs from that plan, the text below describes the code as committed, and the historical review in §12 is kept as a record.
+Status: **Implemented.** Application tasks T0 to T9 are complete, and T10 completed the documentation reconciliation with the code. This document began as the approved plan (Revisions 1 to 3). Where the implementation differs from that plan, the text below describes the code as committed, and the historical review in §12 is kept as a record.
 Builds on `docs/DESIGN.md`. Base package: `com.example.coursewaitlist`.
 
-**Toolchain.** The build targets Java 21 (`java.version` 21). It was verified on Amazon Corretto 21.0.13.1 with the Maven Wrapper (Apache Maven 3.10.2) and Spring Boot 3.5.16. The 491-test count recorded for T9 is the baseline of one run, not a guarantee.
+**Toolchain.** The build targets Java 21 (`java.version` 21). It was verified on Amazon Corretto 21.0.13.1 with the Maven Wrapper (Apache Maven 3.10.2) and Spring Boot 3.5.16. The 491 tests passed in one run on 2026-12-04 (details in the README "Status" section) and no Java source, test or build file has changed since the T9 commit, `6f867b1`. That is one run, not a guarantee.
 
 ## 1. Approved Decisions
 
@@ -245,7 +245,7 @@ Controllers hold no state, take no locks, validate nothing, and make no decision
 
 ## 10. Test Responsibilities
 
-This is the inventory of what exists, with the number of test cases per class as of the T9 baseline (**491 in total across 17 classes**). The counts come from the `<testcase>` elements of the surefire reports. Surefire's per-suite `tests` attribute under-counts classes that use `@Nested` groups (it sums to 488), so it is not used.
+This is the inventory of what exists, with the number of test cases per class for the current code, which is unchanged since the T9 commit `6f867b1` (**491 in total across 17 classes**). The counts come from the `<testcase>` elements of the surefire reports. Surefire's per-suite `tests` attribute under-counts classes that use `@Nested` groups (it sums to 488), so it is not used.
 
 | Level | Class | Tests | Responsible for | Spring? |
 |-------|-------|------:|-----------------|---------|
@@ -303,18 +303,18 @@ The plan below is kept as approved. This table records what was delivered, from 
 
 | Task | Commit | Delivered |
 |------|--------|-----------|
-| T0 | `e4a9b38`, `7aa5d6e` | Project skeleton on Java 21 and Spring Boot 3.5.16, wrapper commands documented |
-| T1 | `54bfcad`, `c21772d` | Exceptions and `LearnerIds`. A follow-up stopped echoing the rejected id in the message. |
-| T2 | `5da8705` | Value records and enum |
-| T3 | `5c9d2b6`, `8567453` | `CourseOffering` (a later commit corrected one comment) |
-| T4a | `f2ddc47` | `LearnerEligibilityRepository` and the in-memory implementation |
-| T4b | `38feecf` | `OfferingRepository` and the in-memory implementation |
-| T5 | `b11c63e` | `EnrollmentService` |
-| T6 | `94df5b8` | Concurrency tests |
-| T7 | `e4c2a69` | DTOs |
-| T8 | `fa77524` | Controllers and `GlobalExceptionHandler` |
-| T9 | `556cd8f` | Production configuration, startup failure report, and removal of T8's temporary test wiring |
-| T10 | `d576d91` | Documentation reconciliation of README, DESIGN and LLD: complete |
+| T0 | `fd6cda1`, `360a09b` | Project skeleton on Java 21 and Spring Boot 3.5.16, wrapper commands documented |
+| T1 | `6ebf56f`, `e50ae1e` | Exceptions and `LearnerIds`. A follow-up stopped echoing the rejected id in the message. |
+| T2 | `065d7e6` | Value records and enum |
+| T3 | `9552da8`, `c5ff5ce` | `CourseOffering` (a later commit corrected one comment) |
+| T4a | `53db790` | `LearnerEligibilityRepository` and the in-memory implementation |
+| T4b | `f5f2d4a` | `OfferingRepository` and the in-memory implementation |
+| T5 | `2796b24` | `EnrollmentService` |
+| T6 | `fd01b15` | Concurrency tests |
+| T7 | `fe9df30` | DTOs |
+| T8 | `533ceab` | Controllers and `GlobalExceptionHandler` |
+| T9 | `6f867b1` | Production configuration, startup failure report, and removal of T8's temporary test wiring |
+| T10 | `f26a35e` | Documentation reconciliation of README, DESIGN and LLD: complete |
 
 ### T0: Project setup and toolchain
 - **Objective:** a compiling Spring Boot 3.5.x, Java 21 skeleton with the layout in §2.

@@ -1,6 +1,6 @@
 # Course Enrollment and FIFO Waitlist: Design
 
-Status: **Approved and implemented** (tasks T0 to T9), and reconciled with the committed code in T10. Companion document: `docs/LLD.md`, which records the classes, configuration, test inventory and task history.
+Status: **Approved and implemented.** Application tasks T0 to T9 are complete, and T10 completed the documentation reconciliation of this document with the committed code. Companion document: `docs/LLD.md`, which records the classes, configuration, test inventory and task history.
 
 This document keeps the original design rationale. Where the implementation refined the design, the text says so (for example the scan-then-apply form of promotion in §5, and the failure reporting in §6 and §9).
 
@@ -251,6 +251,7 @@ Duplicates are not errors, which satisfies the idempotency rule. Capacity is con
 | Whole queue ineligible | All removed, seat stays free |
 | Learner's prerequisite revoked while enrolled | Stays enrolled. Eligibility is only checked on entry and on promotion. |
 | Learner's prerequisite revoked while waitlisted | Stays queued until the walk reaches them, then removed |
+| Learner removed as ineligible completes the prerequisite later | Former position is not restored. They must send a new enrollment request and join at the tail (or are enrolled if a seat is free) |
 | Dropped learner re-enrolls | Treated as new and goes to the tail of the queue |
 | Learner id with surrounding whitespace | Rejected as invalid, not trimmed |
 | Capacity 0, negative or non-numeric | App refuses to start |
@@ -304,7 +305,7 @@ The `CourseOffering` constructor is the only place the settings are validated, s
 
 ## 10. Test Strategy
 
-The strategy was carried out as follows. LLD §10 lists every test class and its size: **491 automated tests in 17 classes** at the T9 baseline, run with `.\mvnw.cmd clean test`.
+The strategy was carried out as follows. LLD §10 lists every test class and its size: **491 automated tests in 17 classes** for the current code, run with `.\mvnw.cmd clean test`. The run that passed all 491 is recorded in the README "Status" section.
 
 - **Unit.** Every row of the edge-case table in §7 is covered by `CourseOfferingTest`, which also checks the invariants after each step and compares thousands of random operations with an independent reference model. The value types, the id rule, both repositories and the DTOs have their own unit tests.
 - **Service and locking.** `EnrollmentServiceTest` checks that each operation holds the lock for its whole body and releases it after every kind of failure.
@@ -316,7 +317,7 @@ The strategy was carried out as follows. LLD §10 lists every test class and its
 ## 11. Assumptions
 
 1. Eligibility means "has completed the offering's prerequisite", held as a boolean per learner.
-2. **Ineligible learners are rejected at request time** (confirmed, Q1). The only way an ineligible entry exists in the queue is that their eligibility was revoked after they joined. Such an entry is retained until promotion reaches it, then removed, and the walk continues.
+2. **Ineligible learners are rejected at request time** (confirmed, Q1). The only way an ineligible entry exists in the queue is that their eligibility was revoked after they joined. Such an entry is retained until promotion reaches it, then removed, and the walk continues. A removed learner is simply not registered: completing the prerequisite afterwards does not give back the old position, and they must enroll again and join at the tail.
 3. A learner we have no record of counts as ineligible.
 4. A dropped learner who re-enrolls goes to the back of the queue.
 5. Learner identity is a client-supplied string. There is no authentication, and anyone can drop anyone.
@@ -340,4 +341,4 @@ The strategy was carried out as follows. LLD §10 lists every test class and its
 
 Resolved by approval (see the table at the top): reject-on-entry (Q1), PUT as a simulation API (Q2), 404 on invalid drop (Q3), Java 21 with Spring Boot 3.5.x (Q4).
 
-There are no open design items. Known limitations, all by design for this scope: state is in memory and lost on restart, there is one offering whose capacity cannot change at runtime, there is no authentication, and "`EnrollmentService` is the sole consumer of the repositories" is a documented convention supported by structure, a web-slice check and code review, and not enforced by the compiler (LLD §6.4).
+There are no open design items. Known limitations, all by design for this scope: state is in memory and lost on restart, there is one offering whose capacity cannot change at runtime, there is no authentication, a waitlisted learner who is removed as ineligible loses their original FIFO position and must re-enroll at the tail (§7, §11), and "`EnrollmentService` is the sole consumer of the repositories" is a documented convention supported by structure, a web-slice check and code review, and not enforced by the compiler (LLD §6.4).
