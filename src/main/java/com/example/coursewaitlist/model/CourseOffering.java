@@ -125,7 +125,7 @@ public final class CourseOffering {
 
         if (enrolled.contains(learnerId)) {
             PromotionPlan plan = planPromotion(eligible);   // read-only; may call the predicate
-            enrolled.remove(learnerId);                     // from here on nothing can throw
+            enrolled.remove(learnerId);                     // No user-supplied code or expected validation runs after this point.
             applyPromotion(plan);
             assertInvariants();
             return new DropResult(learnerId, RegistrationStatus.ENROLLED,
