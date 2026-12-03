@@ -1,6 +1,8 @@
 # Course Enrollment and FIFO Waitlist: Design
 
-Status: **Revision 2, awaiting approval**. No implementation exists yet. Companion document: `docs/LLD.md`.
+Status: **Approved and implemented** (tasks T0 to T9), and reconciled with the committed code in T10. Companion document: `docs/LLD.md`, which records the classes, configuration, test inventory and task history.
+
+This document keeps the original design rationale. Where the implementation refined the design, the text says so (for example the scan-then-apply form of promotion in §5, and the failure reporting in §6 and §9).
 
 ### Approved decisions (incorporated below)
 
@@ -70,7 +72,7 @@ CourseOffering (singleton, configured at startup)
 Registration (derived, one per learner at most)
   learnerId     String
   status        ENROLLED | WAITLISTED
-  position      int  (1-based, only when WAITLISTED)
+  position      Integer  (1-based when WAITLISTED; null, meaning "not applicable", when ENROLLED)
 
 Eligibility (no class; a map held by LearnerEligibilityRepository)
   learnerId  ->  completedPrerequisite  boolean   (absent means false)
@@ -105,7 +107,12 @@ stateDiagram-v2
 
 ## 4. Invariants
 
-Checked after every operation, and asserted in tests:
+These hold at all times. They are enforced in two different ways:
+- **Invariants 1, 2 and 4** are checked at runtime by the aggregate's private `assertInvariants()` at the end of every operation that changes state. It is an internal tripwire, not a rollback mechanism.
+- **Invariants 3 and 5** span more than one operation (a position only improving over time, and a rejected request changing nothing), so a check of a single state cannot see them. They are verified by tests, including a seeded random sequence compared with an independent reference model.
+- **Invariant 6** is structural: capacity is a `final` field validated once in the constructor.
+
+Uniqueness within each collection and arrival order are structural too, because both are insertion-ordered sets.
 
 1. `|enrolled| <= capacity`.
 2. `enrolled ∩ waitlist = ∅`, so a learner is in at most one set.
@@ -132,24 +139,30 @@ lock:
 validate(learnerId)
 lock:
   if learnerId in enrolled:
-      remove from enrolled
-      promoteNext()   -> {promoted?, removedIneligible[]}
+      plan = planPromotion()          -> {promoted?, skipped[]}   (reads only)
+      remove learnerId from enrolled
+      applyPromotion(plan)
   elif learnerId in waitlist:
       remove from waitlist
   else:
       reject NOT_REGISTERED   (no mutation)
 ```
 
-### promoteNext (always called under the lock)
+### Promotion: scan, then apply (always under the lock)
+The first design drew promotion as one loop that removed each head and then asked whether it was eligible. The implementation does the same thing in two steps, so that every call to the eligibility predicate happens **before** the aggregate changes. If the predicate threw, the aggregate would be unchanged. The observable results are identical.
 ```
-removed = []
-while waitlist not empty and |enrolled| < capacity:
-    head = first(waitlist); remove head
-    if eligible(head): add to enrolled; return (head, removed)
-    else:              removed.add(head)
-return (none, removed)
+planPromotion():                      // changes nothing
+    skipped = []
+    for candidate in waitlist, from the head:
+        if eligible(candidate): return (candidate, skipped)
+        skipped.add(candidate)
+    return (none, skipped)            // nobody eligible: the whole queue is skipped
+
+applyPromotion(plan):                 // calls no user-supplied code
+    remove every entry of plan.skipped from the waitlist
+    if plan.promoted: move it from the waitlist to enrolled
 ```
-Ineligible entries are removed lazily, only when the walk reaches them. They stay in the queue, and in everyone's position count, until then. Each promotion fills one seat, and a drop frees one, so one drop promotes at most one learner.
+Ineligible entries are removed lazily, only when the walk reaches them. Learners behind the promoted one are never examined. Ineligible entries stay in the queue, and in everyone's position count, until the walk reaches them. Each promotion fills one seat, and a drop frees one, so one drop promotes at most one learner.
 
 ### Complexity
 Let `W` be the waitlist length, `E` the enrolled count (at most capacity) and `r` the number of ineligible entries removed by one promotion.
@@ -208,12 +221,16 @@ When nothing is promoted, `promotedLearnerId` is null. When dropping a waitliste
 | Condition | HTTP | code |
 |-----------|------|------|
 | `learnerId` (request body or path variable) null, blank, too long or not `[A-Za-z0-9_-]{1,64}` | 400 | `INVALID_LEARNER_ID` |
-| Malformed JSON or missing body | 400 | `MALFORMED_REQUEST` |
+| Malformed JSON, a missing body, or a body of the wrong shape | 400 | `MALFORMED_REQUEST` |
+| `PUT .../prerequisite` with a null or missing `completed` | 400 | `MALFORMED_REQUEST` |
 | Prerequisite not completed (or learner unknown) | 422 | `PREREQUISITE_NOT_MET` |
 | Drop or status for a learner with no registration | 404 | `NOT_REGISTERED` |
-| Capacity < 1 or not a number in configuration | startup failure | n/a |
+| Any unexpected failure | 500 | `INTERNAL_ERROR` |
+| Capacity < 1 or not a number in configuration | startup failure | n/a (see §9) |
 
-The id rule is implemented once, in `LearnerIds`. Controllers and DTOs carry no copy of it, so every entry point (body and path) is judged by the same code and answers with the same 400. Framework-level failures such as 405 or 415 keep Spring's default responses and are outside this contract.
+The id rule is implemented once, in `LearnerIds`. Controllers and DTOs carry no copy of it, so every entry point (body and path) is judged by the same code and answers with the same 400. Framework-level failures such as 405 or 415 keep Spring's default responses and are outside this contract: the catch-all handler rethrows them rather than turning them into 500s.
+
+Error messages never repeat the request. The rejected learner id is not echoed, malformed JSON and the 500 get fixed text, and an unexpected exception is logged on the server at ERROR with its stack trace and without the request payload.
 
 Duplicates are not errors, which satisfies the idempotency rule. Capacity is configuration, not an API input. An invalid value stops the application at startup (fail fast).
 
@@ -256,7 +273,7 @@ One `ReentrantLock`, owned by `EnrollmentService`, guards the whole offering sta
 Rules to keep it safe:
 - The eligibility lookup happens inside the lock and takes no other lock, so there is no lock-ordering or deadlock risk. The eligibility map is a `ConcurrentHashMap` that is only ever used while the service lock is held.
 - The `CourseOffering` aggregate is reachable only through `EnrollmentService`, and only under the lock. Controllers and other components get no reference to it and no access to its mutating methods.
-- No I/O or callbacks while holding the lock.
+- No I/O or additional application lock is acquired while holding the service lock. The eligibility predicate is invoked under that lock and performs an in-memory lookup in `InMemoryLearnerEligibilityRepository`, backed by `ConcurrentHashMap`. Promotion uses a scan-then-apply approach: all eligibility checks complete before aggregate state is mutated.
 - Fair lock ordering is not required for correctness. FIFO is defined by the order in which requests acquire the lock.
 
 "FIFO" means the order of lock acquisition. Requests that arrive at the same instant have no meaningful order beyond that.
@@ -279,16 +296,22 @@ Responsibilities are split deliberately:
 
 The lock sits above the repositories, not inside them. A lock inside a repository would make each call atomic while a whole enroll or drop was not. The repository interface documents this contract, because handing out a live mutable aggregate means the abstraction itself protects nothing. A persistent implementation would need a load-modify-save cycle with a transaction or version check, which is out of scope.
 
-Domain exceptions are mapped to HTTP codes in one `@RestControllerAdvice`. The offering configuration (id, capacity, prerequisite) is bound from `application.properties`. The `CourseOffering` constructor is the only place those values are validated, so an invalid capacity stops the application at startup.
+Domain exceptions are mapped to HTTP codes in one `@RestControllerAdvice`.
 
-## 10. Test Strategy (for the later implementation)
+**Production wiring (`config` package).** The offering configuration (`id`, `capacity`, `prerequisite`) is bound from `application.properties` (`course.offering.*`) into `OfferingProperties`, which has no validation annotations and no defaults. `AppConfig` defines three beans: the `OfferingRepository`, the `LearnerEligibilityRepository` and the `EnrollmentService`. The one `CourseOffering` is built inside the `OfferingRepository` bean method and is deliberately **not** a bean of its own, so it is reachable only through that repository. There is one live aggregate per application context.
 
-- **Unit:** every row in the edge-case table, and the invariants asserted after each step.
-- **Concurrency:**
-  - N threads enroll against capacity C and the enrolled count must equal C.
-  - The same learner enrolls from many threads and ends with exactly one registration.
-  - Drops and enrolls run interleaved, then every invariant is checked.
-- **Web layer:** status codes and error bodies via MockMvc.
+The `CourseOffering` constructor is the only place the settings are validated, so an invalid value stops the application at startup. To keep that failure readable, `AppConfig` keeps the constructor's exception as the cause of a package-private wrapper exception, and `OfferingConfigurationFailureAnalyzer` (registered in `META-INF/spring.factories`) turns exactly that type into Spring Boot's "APPLICATION FAILED TO START" report. It shows the constructor's own message and the bound values, and restates no rule. A capacity that is not a whole number is reported by Spring Boot's own property-binding report, which names the property and the value. See LLD §9.
+
+## 10. Test Strategy
+
+The strategy was carried out as follows. LLD §10 lists every test class and its size: **491 automated tests in 17 classes** at the T9 baseline, run with `.\mvnw.cmd clean test`.
+
+- **Unit.** Every row of the edge-case table in §7 is covered by `CourseOfferingTest`, which also checks the invariants after each step and compares thousands of random operations with an independent reference model. The value types, the id rule, both repositories and the DTOs have their own unit tests.
+- **Service and locking.** `EnrollmentServiceTest` checks that each operation holds the lock for its whole body and releases it after every kind of failure.
+- **Concurrency.** `EnrollmentServiceConcurrencyTest` drives the real service from many threads: enrolling many learners against a small capacity, one learner enrolling many times, concurrent drops of one learner, enroll and drop races, eligibility updates racing a promotion, FIFO under concurrency, and a mixed workload. Each assertion holds under every interleaving, or compares the outcome with the outcome of some serial execution. A finite number of trials cannot prove that races are impossible, so the likelihood of detecting a missing lock was measured by mutation testing.
+- **Web layer.** The controllers and the error mapping are tested with `@WebMvcTest` and a mocked service. These tests also show that a controller declaring a dependency on a repository or the aggregate cannot start in the slice.
+- **Configuration and whole application.** `AppConfigTest` covers the wiring and each invalid configuration. `CourseWaitlistApplicationTests` and `ProductionWiringEndToEndTest` run the whole application with the production configuration and no substitute beans.
+- **Manual.** The packaged jar was started and driven with `curl` through the full flow, and was started with invalid properties to see the startup reports. These checks are manual and are not part of the automated suite.
 
 ## 11. Assumptions
 
@@ -317,5 +340,4 @@ Domain exceptions are mapped to HTTP codes in one `@RestControllerAdvice`. The o
 
 Resolved by approval (see the table at the top): reject-on-entry (Q1), PUT as a simulation API (Q2), 404 on invalid drop (Q3), Java 21 with Spring Boot 3.5.x (Q4).
 
-Open:
-1. **Toolchain.** The machine has JDK 18. Nothing may be reported as compiled or tested on Java 21 until a JDK 21 is available.
+There are no open design items. Known limitations, all by design for this scope: state is in memory and lost on restart, there is one offering whose capacity cannot change at runtime, there is no authentication, and "`EnrollmentService` is the sole consumer of the repositories" is a documented convention supported by structure, a web-slice check and code review, and not enforced by the compiler (LLD §6.4).
