@@ -23,9 +23,9 @@ class DomainExceptionsTest {
 
     @Test
     void invalidLearnerIdCarriesCodeAndRule() {
-        CourseWaitlistException e = new InvalidLearnerIdException("x y", "some rule");
+        CourseWaitlistException e = new InvalidLearnerIdException("some rule");
         assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_LEARNER_ID);
-        assertThat(e.getMessage()).isEqualTo("Invalid learner id \"x y\": some rule");
+        assertThat(e.getMessage()).isEqualTo("Invalid learner id: some rule");
     }
 
     @Test

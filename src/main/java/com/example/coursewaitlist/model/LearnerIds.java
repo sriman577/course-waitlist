@@ -28,7 +28,7 @@ public final class LearnerIds {
     public static String requireValid(String id) {
         // matches() demands the whole input fit the pattern, so a trailing newline is rejected.
         if (id == null || !VALID.matcher(id).matches()) {
-            throw new InvalidLearnerIdException(id, RULE_DESCRIPTION);
+            throw new InvalidLearnerIdException(RULE_DESCRIPTION);
         }
         return id;
     }

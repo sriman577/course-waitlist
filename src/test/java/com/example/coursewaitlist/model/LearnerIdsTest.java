@@ -102,40 +102,52 @@ class LearnerIdsTest {
     // ---- error reporting -------------------------------------------------------------------
 
     @Test
-    void failureCarriesInvalidLearnerIdCodeAndMeaningfulMessage() {
+    void failureCarriesInvalidLearnerIdCodeAndRuleDescription() {
         assertThatThrownBy(() -> LearnerIds.requireValid("bad id"))
                 .isInstanceOfSatisfying(InvalidLearnerIdException.class, e -> {
                     assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_LEARNER_ID);
-                    assertThat(e.getMessage())
-                            .contains("\"bad id\"")
-                            .contains("1 to 64 characters");
+                    assertThat(e.getMessage()).contains("1 to 64 characters");
                 });
     }
 
     @Test
-    void nullIsReportedAsNull() {
-        assertThatThrownBy(() -> LearnerIds.requireValid(null))
-                .isInstanceOfSatisfying(InvalidLearnerIdException.class,
-                        e -> assertThat(e.getMessage()).contains("null"));
+    void messageIsIdenticalForEveryKindOfInvalidInput() {
+        String forNull = messageFor(null);
+        assertThat(forNull).contains("1 to 64 characters");
+        assertThat(messageFor("")).isEqualTo(forNull);
+        assertThat(messageFor("bad id")).isEqualTo(forNull);
+        assertThat(messageFor("a".repeat(65))).isEqualTo(forNull);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "secret value",                   // plain text with a space
+            "a\nb\u0000c",                    // control characters
+            "L​1",                       // zero-width space
+            "L‮1",                       // right-to-left override (bidi formatting)
+            "L⁦⁩",                  // bidi isolates
+            "😀"                    // emoji
+    })
+    void rejectedInputIsNeverExposedInTheMessage(String rejected) {
+        String message = messageFor(rejected);
+        assertThat(message).doesNotContain(rejected);
+        assertThat(message).doesNotContain("​", "‮", "⁦", "⁩", "\u0000", "\n");
+        // The message is pure ASCII: nothing from the input, and nothing invisible, can appear.
+        assertThat(message.chars()).allMatch(c -> c >= 0x20 && c < 0x7f);
     }
 
     @Test
-    void longRejectedIdsAreTruncatedInTheMessage() {
-        String id = "a".repeat(5_000);
-        assertThatThrownBy(() -> LearnerIds.requireValid(id))
-                .isInstanceOfSatisfying(InvalidLearnerIdException.class, e -> {
-                    assertThat(e.getMessage()).hasSizeLessThan(200);
-                    assertThat(e.getMessage()).contains("...");
-                });
+    void messageDoesNotGrowWithInputLength() {
+        assertThat(messageFor("a".repeat(5_000))).hasSizeLessThan(200);
     }
 
-    @Test
-    void controlCharactersAreNotEchoedVerbatim() {
-        assertThatThrownBy(() -> LearnerIds.requireValid("a\nb\u0000c"))
-                .isInstanceOfSatisfying(InvalidLearnerIdException.class, e -> {
-                    assertThat(e.getMessage()).doesNotContain("\n").doesNotContain("\u0000");
-                    assertThat(e.getMessage()).contains("a?b?c");
-                });
+    private static String messageFor(String id) {
+        try {
+            LearnerIds.requireValid(id);
+        } catch (InvalidLearnerIdException e) {
+            return e.getMessage();
+        }
+        throw new AssertionError("expected id to be rejected: " + id);
     }
 
     private static void assertRejected(String id) {
