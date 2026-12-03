@@ -299,7 +299,7 @@ Each task ended with a green `.\mvnw.cmd clean test` on JDK 21.
 
 ### Task status (historical record)
 
-The plan below is kept as approved. This table records what was delivered, from the git history. T10 is the task that produces this reconciliation and is **not** recorded as complete here.
+The plan below is kept as approved. This table records what was delivered, from the git history.
 
 | Task | Commit | Delivered |
 |------|--------|-----------|
@@ -314,7 +314,7 @@ The plan below is kept as approved. This table records what was delivered, from 
 | T7 | `e4c2a69` | DTOs |
 | T8 | `fa77524` | Controllers and `GlobalExceptionHandler` |
 | T9 | `556cd8f` | Production configuration, startup failure report, and removal of T8's temporary test wiring |
-| T10 | (this change) | Documentation reconciliation: in progress until reviewed |
+| T10 | `d576d91` | Documentation reconciliation of README, DESIGN and LLD: complete |
 
 ### T0: Project setup and toolchain
 - **Objective:** a compiling Spring Boot 3.5.x, Java 21 skeleton with the layout in §2.
